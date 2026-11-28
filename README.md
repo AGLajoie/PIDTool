@@ -1,6 +1,6 @@
 # pid2graph
 
-Convert raster P&ID diagrams (PNG) into structured process-topology graphs (`JSON`, `GraphML`, `CSV`) with visual QA overlays. test
+Convert raster P&ID diagrams (PNG) into structured process-topology graphs (`JSON`, `GraphML`, `CSV`) with visual QA overlays.
 
 ## Installation (Python 3.11)
 
