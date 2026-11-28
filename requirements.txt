@@ -1,0 +1,14 @@
+numpy>=1.26.0,<2.0.0
+opencv-python-headless>=4.9.0
+scikit-image>=0.22.0
+scipy>=1.12.0
+networkx>=3.2.1
+PyYAML>=6.0.1
+pydantic>=2.6.0
+pandas>=2.2.0
+ultralytics>=8.1.0
+paddleocr>=2.7.3
+paddlepaddle>=2.6.0
+easyocr>=1.7.1
+pytesseract>=0.3.10
+pytest>=8.0.0
