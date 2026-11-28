@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 
-set "PROJECT_DIR=G:\My Drive\Services\LLM local\PID2DEXPI"
+set "PROJECT_DIR=C:\Git\PIDTool"
 set "KMP_DUPLICATE_LIB_OK=TRUE"
 
 echo [1/6] Navigating to project directory...
