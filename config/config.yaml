@@ -1,0 +1,60 @@
+seed: 42
+
+preprocess:
+  deskew_max_angle: 5.0
+  adaptive_block_size: 35
+  adaptive_c: 15
+  tile_size: 1024
+  tile_overlap: 0.20
+
+ocr:
+  engines: ["paddle", "easyocr", "tesseract"]
+  rotations: [0, 90, 270]
+  min_confidence: 0.50
+  nms_iou_threshold: 0.45
+  # Ordered priority for tag classification
+  regex_rules:
+    instrument: '^(?:[A-Z]{2,5})[- ]?\d{2,5}[A-Z]?$'
+    equipment: '^(?:P|V|E|T|C|R|K|B|F|H|M|S|TK|HX)[- ]?\d{2,5}[A-Z]?$'
+    line_number: '^\d{1,2}(?:"|IN)?[-/][A-Z]{1,4}[-/]\d{3,6}[-/][A-Z0-9]{1,6}$'
+    off_page: '^(?:FROM|TO)\s+[A-Z0-9\-/]+$'
+
+detection:
+  weights_path: "weights/pid_yolo.pt"
+  conf_threshold: 0.35
+  nms_iou_threshold: 0.45
+  imgsz: 1024
+  class_map:
+    0: "valve_gate"
+    1: "valve_globe"
+    2: "valve_check"
+    3: "valve_control"
+    4: "pump"
+    5: "vessel"
+    6: "heat_exchanger"
+    7: "instrument_bubble"
+    8: "off_page_connector"
+    9: "reducer"
+
+lines:
+  mask_padding_px: 3
+  hough_threshold: 25
+  hough_min_length: 18
+  hough_max_gap: 8
+  ortho_angle_tol_deg: 6.0
+  collinear_dist_tol_px: 6.0
+  collinear_gap_tol_px: 15.0
+  junction_radius_px: 6
+  crossing_dot_radius_px: 5
+  crossing_dot_fill_ratio: 0.55
+  arrowhead_min_area: 18
+  arrowhead_max_area: 250
+
+topology:
+  endpoint_snap_tol_px: 22.0
+  tag_attach_max_dist_px: 65.0
+  line_tag_max_dist_px: 45.0
+  synthetic_tag_box_pad_px: 12
+
+validation:
+  expected_line_endpoints_connected: true

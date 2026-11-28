@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pid2graph"
+version = "0.1.0"
+description = "Convert raster P&ID diagrams into process-topology graphs."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+pid2graph = "pid2graph.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
