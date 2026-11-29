@@ -173,11 +173,10 @@ if exist "tests\test_pipeline.py" (
     echo [SKIP] tests\test_pipeline.py not found yet.
 )
 
-echo [6/6] Processing all PNG files in data\...
+echo [6/6] Processing all PNG/JPG files in data\...
 if exist "data\sample_pid.png" del /Q "data\sample_pid.png"
-
 set "FOUND_FILES=0"
-for %%F in ("data\*.png") do (
+for %%F in ("data\*.png" "data\*.jpg" "data\*.jpeg") do (
     set /a FOUND_FILES+=1
     set "STEM=%%~nF"
     echo.
@@ -192,10 +191,9 @@ for %%F in ("data\*.png") do (
         exit /b 1
     )
 )
-
 if "!FOUND_FILES!"=="0" (
-    echo [WARN] No .png files found in "%PROJECT_DIR%\data\".
-    echo        Place one or more P and ID PNG images into "%PROJECT_DIR%\data\" and re-run.
+    echo [WARN] No .png or .jpg files found in "%PROJECT_DIR%\data\".
+    echo        Place one or more P and ID PNG/JPG images into "%PROJECT_DIR%\data\" and re-run.
     pause
     exit /b 1
 )
