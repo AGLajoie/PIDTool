@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+try:
+    import torch  # noqa: F401
+except Exception:
+    pass
+
 import argparse
 import json
 import logging

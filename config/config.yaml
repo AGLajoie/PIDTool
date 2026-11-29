@@ -8,7 +8,7 @@ preprocess:
   tile_overlap: 0.20
 
 ocr:
-  engines: ["paddle", "easyocr", "tesseract"]
+  engines: ["easyocr", "paddle", "tesseract"]
   rotations: [0, 90, 270]
   min_confidence: 0.50
   nms_iou_threshold: 0.45
