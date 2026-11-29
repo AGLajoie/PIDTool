@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
-import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,13 +9,14 @@ from typing import Any
 
 import networkx as nx
 
+from pid2graph.standards_parser import parse_dexpi_line_tag, parse_isa51_tag
 from pid2graph.types import SymbolDetection, TextDetection
 
 logger = logging.getLogger(__name__)
 
-# Map pid2graph detection labels to DEXPI classes & categories
 LABEL_TO_DEXPI: dict[str, tuple[str, str]] = {
     "pump": ("equipment", "CentrifugalPump"),
+    "centrifugal_pump": ("equipment", "CentrifugalPump"),
     "vessel": ("equipment", "Vessel"),
     "tank": ("equipment", "StorageTank"),
     "heat_exchanger": ("equipment", "HeatExchanger"),
@@ -27,30 +26,30 @@ LABEL_TO_DEXPI: dict[str, tuple[str, str]] = {
     "control_valve": ("piping_component", "ControlValve"),
     "reducer": ("piping_component", "PipeReducer"),
     "instrument": ("instrument", "ProcessInstrumentationFunction"),
-    "transmitter": ("instrument", "ProcessInstrumentationFunction"),
-    "indicator": ("instrument", "ProcessInstrumentationFunction"),
 }
 
 
 def _to_cad_coords(x: float, y: float, img_height: int) -> tuple[float, float]:
-    """Convert image top-left pixel coordinates to DEXPI bottom-left Cartesian coordinates."""
-    return (round(float(x), 2), round(float(img_height - y), 2))
+    """Convert image top-left pixel coordinates to CAD bottom-left coordinates."""
+    return round(float(x), 2), round(float(img_height - y), 2)
 
 
-def _nearest_tag(
-    cx: float, cy: float, text_boxes: list[TextDetection], max_dist: float = 120.0
-) -> str | None:
-    """Find the closest OCR tag detection to a symbol center."""
-    best_tag: str | None = None
-    best_dist = max_dist
-    for txt in text_boxes:
-        x1, y1, x2, y2 = txt.bbox
-        tx, ty = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-        dist = math.hypot(cx - tx, cy - ty)
-        if dist < best_dist:
-            best_dist = dist
-            best_tag = txt.text.strip()
-    return best_tag
+def _add_generic_attrs(parent: ET.Element, set_name: str, attrs: dict[str, str]) -> None:
+    """Append a Proteus GenericAttributes block for non-empty values."""
+    valid = {k: v for k, v in attrs.items() if v}
+    if not valid:
+        return
+    ga_set = ET.SubElement(
+        parent,
+        "GenericAttributes",
+        {"Number": str(len(valid)), "Set": set_name},
+    )
+    for k, v in valid.items():
+        ET.SubElement(
+            ga_set,
+            "GenericAttribute",
+            {"Name": k, "Value": str(v), "Format": "string"},
+        )
 
 
 def export_for_dexpi_studio(
@@ -61,117 +60,110 @@ def export_for_dexpi_studio(
     output_path: Path | str,
     drawing_name: str = "Extracted_PID",
 ) -> None:
-    """Build and serialize a DEXPI 2.0.1 model (JSON or Proteus XML) from pid2graph artifacts."""
+    """Build and serialize a DEXPI model (JSON or Proteus XML) directly from the topology graph."""
     output_path = Path(output_path)
     img_width, img_height = image_size
 
-    node_to_dexpi_port: dict[Any, str] = {}
+    node_to_port: dict[Any, str] = {}
     equipment_items: list[dict[str, Any]] = []
     piping_components: list[dict[str, Any]] = []
     instruments: list[dict[str, Any]] = []
     piping_systems: list[dict[str, Any]] = []
 
-    # 1. Convert detected symbols into Equipment, PipingComponents, or Instruments
-    for sym in symbols:
-        sym_id = str(sym.symbol_id)
-        x1, y1, x2, y2 = sym.bbox
-        cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+    # 1. Read nodes already enriched by topology.py (no duplicate spatial search)
+    for nid, data in graph.nodes(data=True):
+        kind = str(data.get("kind", ""))
+        if kind in {"junction", "dangling"}:
+            node_to_port[str(nid)] = str(nid)
+            continue
+
+        nid_str = str(nid)
+        raw_label = str(data.get("label", "equipment")).lower()
+        raw_tag = str(data.get("tag", "")).strip() or nid_str
+        bbox = data.get("bbox", [0.0, 0.0, 0.0, 0.0])
+        cx, cy = (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
         cad_pos = _to_cad_coords(cx, cy, img_height)
 
-        label_key = sym.label.lower().strip()
-        category, dexpi_class = LABEL_TO_DEXPI.get(label_key, ("equipment", sym.label))
-        tag = _nearest_tag(cx, cy, text_boxes) or sym_id
+        category, dexpi_class = LABEL_TO_DEXPI.get(raw_label, ("equipment", "Equipment"))
 
-        if category == "instrument":
+        if category == "instrument" or kind == "instrument":
+            parsed = parse_isa51_tag(raw_tag)
             instruments.append(
                 {
-                    "id": sym_id,
-                    "type": dexpi_class,
-                    "tagName": tag,
+                    "id": nid_str,
+                    "type": "ProcessInstrumentationFunction",
+                    "tagName": parsed.full_tag,
+                    "functionCategory": parsed.function_category,
+                    "functionNumber": parsed.function_number,
+                    "measuredVariable": parsed.measured_variable,
+                    "isa51Valid": parsed.is_valid_isa51,
                     "position": {"x": cad_pos[0], "y": cad_pos[1]},
                 }
             )
-            node_to_dexpi_port[sym_id] = sym_id
+            node_to_port[nid_str] = nid_str
 
         elif category == "piping_component":
             piping_components.append(
                 {
-                    "id": sym_id,
+                    "id": nid_str,
                     "type": dexpi_class,
-                    "tagName": tag,
+                    "tagName": raw_tag,
                     "position": {"x": cad_pos[0], "y": cad_pos[1]},
                 }
             )
-            node_to_dexpi_port[sym_id] = sym_id
+            node_to_port[nid_str] = nid_str
 
         else:
             nozzles: list[dict[str, Any]] = []
-            incident_edges = list(graph.in_edges(sym_id, data=True)) + list(
-                graph.out_edges(sym_id, data=True)
+            incident_edges = list(graph.in_edges(nid, data=True)) + list(
+                graph.out_edges(nid, data=True)
             )
-            if not incident_edges:
-                noz_id = f"{sym_id}_N1"
+            for idx, (u, v, edata) in enumerate(incident_edges, start=1):
+                noz_id = f"{nid_str}_N{idx}"
+                pts = edata.get("points", [])
+                snap_pt = pts[-1] if v == nid and pts else (pts[0] if pts else (cx, cy))
+                nx_pos = _to_cad_coords(snap_pt[0], snap_pt[1], img_height)
                 nozzles.append(
                     {
                         "id": noz_id,
                         "type": "Nozzle",
-                        "position": {"x": cad_pos[0], "y": cad_pos[1]},
+                        "subTagName": f"N{idx}",
+                        "position": {"x": nx_pos[0], "y": nx_pos[1]},
                     }
                 )
-                node_to_dexpi_port[sym_id] = noz_id
-            else:
-                for idx, (u, v, edata) in enumerate(incident_edges, start=1):
-                    noz_id = f"{sym_id}_N{idx}"
-                    pts = edata.get("points", [])
-                    if pts:
-                        attach_pt = pts[0] if str(u) == sym_id else pts[-1]
-                        noz_pos = _to_cad_coords(attach_pt[0], attach_pt[1], img_height)
-                    else:
-                        noz_pos = cad_pos
-                    nozzles.append(
-                        {
-                            "id": noz_id,
-                            "type": "Nozzle",
-                            "position": {"x": noz_pos[0], "y": noz_pos[1]},
-                        }
-                    )
-                    node_to_dexpi_port[(sym_id, str(u), str(v))] = noz_id
+                node_to_port[(nid_str, str(u), str(v))] = noz_id
 
             equipment_items.append(
                 {
-                    "id": sym_id,
+                    "id": nid_str,
                     "type": dexpi_class,
-                    "tagName": tag,
+                    "tagName": raw_tag,
                     "position": {"x": cad_pos[0], "y": cad_pos[1]},
                     "nozzles": nozzles,
                 }
             )
 
-    # 2. Convert traced graph edges into PipingNetworkSystem & PipingNetworkSegment
+    # 2. Convert graph edges into DEXPI PipingNetworkSystem & PipingNetworkSegment
     for edge_idx, (u, v, data) in enumerate(graph.edges(data=True), start=1):
         u_str, v_str = str(u), str(v)
         pts = data.get("points", [])
         cad_polyline = [_to_cad_coords(p[0], p[1], img_height) for p in pts]
 
-        src_id = node_to_dexpi_port.get((u_str, u_str, v_str)) or node_to_dexpi_port.get(
-            u_str, u_str
-        )
-        tgt_id = node_to_dexpi_port.get((v_str, u_str, v_str)) or node_to_dexpi_port.get(
-            v_str, v_str
-        )
+        src_id = node_to_port.get((u_str, u_str, v_str)) or node_to_port.get(u_str, u_str)
+        tgt_id = node_to_port.get((v_str, u_str, v_str)) or node_to_port.get(v_str, v_str)
 
-        line_tag = f"LINE-{edge_idx:03d}"
-        if pts:
-            mid_pt = pts[len(pts) // 2]
-            found_tag = _nearest_tag(mid_pt[0], mid_pt[1], text_boxes, max_dist=80.0)
-            if found_tag:
-                line_tag = found_tag
+        raw_line_tag = str(data.get("line_tag", "")).strip() or f"LINE-{edge_idx:03d}"
+        parsed_line = parse_dexpi_line_tag(raw_line_tag)
 
         piping_systems.append(
             {
                 "id": f"PNS_{edge_idx}",
                 "type": "PipingNetworkSystem",
-                "tagName": line_tag,
+                "tagName": parsed_line.full_tag,
+                "fluidCode": parsed_line.fluid_code,
+                "lineNumber": parsed_line.line_number,
+                "pipingClass": parsed_line.piping_class,
+                "nominalDiameter": parsed_line.nominal_diameter,
                 "segments": [
                     {
                         "id": f"PNS_{edge_idx}_SEG1",
@@ -184,17 +176,18 @@ def export_for_dexpi_studio(
             }
         )
 
-    # 3. Serialize to DEXPI 2.0.1 JSON or Proteus / DEXPI XML
+    # 3. Serialize to JSON or Proteus XML
     if output_path.suffix.lower() == ".json":
-        _write_dexpi_json(
-            output_path=output_path,
-            drawing_name=drawing_name,
-            extent=(img_width, img_height),
-            equipment=equipment_items,
-            piping_components=piping_components,
-            instruments=instruments,
-            piping_systems=piping_systems,
-        )
+        payload = {
+            "dexpiVersion": "2.0.1",
+            "drawingName": drawing_name,
+            "extent": {"width": img_width, "height": img_height},
+            "equipment": equipment_items,
+            "pipingComponents": piping_components,
+            "instruments": instruments,
+            "pipingNetworkSystems": piping_systems,
+        }
+        output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     else:
         _write_proteus_xml(
             output_path=output_path,
@@ -207,33 +200,6 @@ def export_for_dexpi_studio(
         )
 
 
-def _write_dexpi_json(
-    output_path: Path,
-    drawing_name: str,
-    extent: tuple[int, int],
-    equipment: list[dict[str, Any]],
-    piping_components: list[dict[str, Any]],
-    instruments: list[dict[str, Any]],
-    piping_systems: list[dict[str, Any]],
-) -> None:
-    """Write a DEXPI 2.0.1 compliant JSON document for DEXPI Studio."""
-    dexpi_doc = {
-        "$schema": "https://schema.dexpi.org/2.0.1/dexpi-schema.json",
-        "dexpiVersion": "2.0.1",
-        "id": str(uuid.uuid4()),
-        "name": drawing_name,
-        "created": datetime.now(timezone.utc).isoformat(),
-        "extent": {"minX": 0.0, "minY": 0.0, "maxX": float(extent[0]), "maxY": float(extent[1])},
-        "plantModel": {
-            "equipment": equipment,
-            "pipingComponents": piping_components,
-            "processInstrumentationFunctions": instruments,
-            "pipingNetworkSystems": piping_systems,
-        },
-    }
-    output_path.write_text(json.dumps(dexpi_doc, indent=2), encoding="utf-8")
-
-
 def _write_proteus_xml(
     output_path: Path,
     drawing_name: str,
@@ -243,31 +209,34 @@ def _write_proteus_xml(
     instruments: list[dict[str, Any]],
     piping_systems: list[dict[str, Any]],
 ) -> None:
-    """Write a Proteus / DEXPI XML file compatible with DEXPI Studio."""
+    """Serialize to DEXPI / Proteus XML (ISO 15926 / DEXPI P&ID Schema)."""
     now = datetime.now(timezone.utc)
     root = ET.Element(
         "PlantModel",
         {
-            "SchemaVersion": "4.1.1",
-            "OriginatingSystem": "PIDTool",
+            "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+            "SchemaVersion": "4.0.1",
+            "OriginatingSystem": "pid2graph",
             "Date": now.strftime("%Y-%m-%d"),
             "Time": now.strftime("%H:%M:%S"),
         },
     )
 
-    plant_info = ET.SubElement(
+    ET.SubElement(
         root,
         "PlantInformation",
         {
-            "SchemaVersion": "4.1.1",
-            "OriginatingSystem": "PIDTool",
-            "ProjectName": drawing_name,
+            "SchemaVersion": "4.0.1",
+            "OriginatingSystem": "pid2graph",
             "Units": "mm",
+            "Is3D": "no",
         },
     )
-    ext_el = ET.SubElement(plant_info, "Extent")
-    ET.SubElement(ext_el, "Min", {"X": "0", "Y": "0"})
-    ET.SubElement(ext_el, "Max", {"X": str(extent[0]), "Y": str(extent[1])})
+
+    drawing = ET.SubElement(root, "Drawing", {"Name": drawing_name, "Type": "PID"})
+    ext = ET.SubElement(drawing, "Extent")
+    ET.SubElement(ext, "Min", {"X": "0", "Y": "0"})
+    ET.SubElement(ext, "Max", {"X": str(extent[0]), "Y": str(extent[1])})
 
     # Equipment & Nozzles
     for eq in equipment:
@@ -276,34 +245,42 @@ def _write_proteus_xml(
             "Equipment",
             {
                 "ID": eq["id"],
-                "TagName": eq["tagName"],
                 "ComponentClass": eq["type"],
+                "TagName": eq["tagName"],
             },
         )
         pos_el = ET.SubElement(eq_el, "Position")
         ET.SubElement(
-            pos_el, "Location", {"X": str(eq["position"]["x"]), "Y": str(eq["position"]["y"])}
+            pos_el,
+            "Location",
+            {"X": str(eq["position"]["x"]), "Y": str(eq["position"]["y"])},
         )
         for noz in eq.get("nozzles", []):
             noz_el = ET.SubElement(
                 eq_el,
                 "Nozzle",
-                {"ID": noz["id"], "ComponentClass": "Nozzle"},
+                {
+                    "ID": noz["id"],
+                    "ComponentClass": "Nozzle",
+                    "TagName": noz["subTagName"],
+                },
             )
             npos = ET.SubElement(noz_el, "Position")
             ET.SubElement(
-                npos, "Location", {"X": str(noz["position"]["x"]), "Y": str(noz["position"]["y"])}
+                npos,
+                "Location",
+                {"X": str(noz["position"]["x"]), "Y": str(noz["position"]["y"])},
             )
 
-    # Inline Piping Components
+    # Inline Piping Components (Valves, Reducers)
     for comp in piping_components:
         comp_el = ET.SubElement(
             root,
             "PipingComponent",
             {
                 "ID": comp["id"],
-                "TagName": comp["tagName"],
                 "ComponentClass": comp["type"],
+                "TagName": comp["tagName"],
             },
         )
         pos_el = ET.SubElement(comp_el, "Position")
@@ -313,15 +290,24 @@ def _write_proteus_xml(
             {"X": str(comp["position"]["x"]), "Y": str(comp["position"]["y"])},
         )
 
-    # Instrumentation
+    # ISA-5.1 Process Instrumentation Functions
     for inst in instruments:
         inst_el = ET.SubElement(
             root,
             "ProcessInstrumentationFunction",
             {
                 "ID": inst["id"],
+                "ComponentClass": "ProcessInstrumentationFunction",
                 "TagName": inst["tagName"],
-                "ComponentClass": inst["type"],
+            },
+        )
+        _add_generic_attrs(
+            inst_el,
+            "DexpiAttributes",
+            {
+                "ProcessInstrumentationFunctionCategory": inst["functionCategory"],
+                "ProcessInstrumentationFunctionNumber": inst["functionNumber"],
+                "MeasuredVariable": inst["measuredVariable"],
             },
         )
         pos_el = ET.SubElement(inst_el, "Position")
@@ -338,21 +324,27 @@ def _write_proteus_xml(
             "PipingNetworkSystem",
             {
                 "ID": pns["id"],
+                "ComponentClass": "PipingNetworkSystem",
                 "TagName": pns["tagName"],
             },
         )
-        for seg in pns.get("segments", []):
+        _add_generic_attrs(
+            pns_el,
+            "DexpiAttributes",
+            {
+                "FluidCode": pns["fluidCode"],
+                "LineNumber": pns["lineNumber"],
+                "PipingClassCode": pns["pipingClass"],
+                "NominalDiameterNumericalValueRepresentation": pns["nominalDiameter"],
+            },
+        )
+        for seg in pns["segments"]:
             seg_el = ET.SubElement(
                 pns_el,
                 "PipingNetworkSegment",
                 {
                     "ID": seg["id"],
-                },
-            )
-            ET.SubElement(
-                seg_el,
-                "Connection",
-                {
+                    "ComponentClass": "PipingNetworkSegment",
                     "FromID": seg["fromId"],
                     "ToID": seg["toId"],
                 },
@@ -363,5 +355,4 @@ def _write_proteus_xml(
                     ET.SubElement(cl_el, "Coordinate", {"X": str(pt["x"]), "Y": str(pt["y"])})
 
     ET.indent(root, space="  ")
-    tree = ET.ElementTree(root)
-    tree.write(str(output_path), encoding="utf-8", xml_declaration=True)
+    ET.ElementTree(root).write(str(output_path), encoding="utf-8", xml_declaration=True)
