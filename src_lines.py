@@ -221,7 +221,7 @@ def extract_lines_and_arrows(
     tol_deg = float(lines_cfg.get("ortho_angle_tol_deg", 6.0))
     snapped = [
         _snap_orthogonal((float(x1), float(y1)), (float(x2), float(y2)), tol_deg)
-        for x1, y1, x2, y2 in raw_lines[:, 0]
+        for x1, y1, x2, y2 in raw_lines.reshape(-1, 4)
     ]
     merged = _merge_collinear_segments(
         snapped,

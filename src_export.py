@@ -10,6 +10,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
+from pid2graph.dexpi_exporter import export_for_dexpi_studio
 from pid2graph.types import Arrowhead, SymbolDetection, TextDetection, ValidationReport
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,25 @@ def export_all(
     pd.DataFrame(nodes_list).to_csv(output_dir / "nodes.csv", index=False)
     pd.DataFrame(edges_list).to_csv(output_dir / "edges.csv", index=False)
 
-    # 4. overlay.png for visual QA
+    # 4. DEXPI Studio compliant exports (DEXPI 2.0.1 JSON & XML)
+    img_height, img_width = gray_image.shape[:2]
+    export_for_dexpi_studio(
+        graph=graph,
+        symbols=symbols,
+        text_boxes=text_boxes,
+        image_size=(img_width, img_height),
+        output_path=output_dir / "dexpi_model.json",
+        drawing_name=output_dir.name,
+    )
+    export_for_dexpi_studio(
+        graph=graph,
+        symbols=symbols,
+        text_boxes=text_boxes,
+        image_size=(img_width, img_height),
+        output_path=output_dir / "dexpi_model.xml",
+        drawing_name=output_dir.name,
+    )
+    # 5. overlay.png for visual QA
     overlay = _render_qa_overlay(gray_image, graph, symbols, text_boxes, arrowheads)
     cv2.imwrite(str(output_dir / "overlay.png"), overlay)
     logger.info("Exported artifacts to %s", output_dir)

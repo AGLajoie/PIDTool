@@ -61,7 +61,7 @@ def _estimate_skew_angle(gray: np.ndarray, max_angle: float) -> float:
         return 0.0
 
     angles: list[float] = []
-    for x1, y1, x2, y2 in lines[:, 0]:
+    for x1, y1, x2, y2 in lines.reshape(-1, 4):
         deg = float(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
         # Normalize near-horizontal or near-vertical lines to [-45, 45]
         while deg > 45.0:
