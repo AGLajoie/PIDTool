@@ -1,4 +1,4 @@
-seed: 42
+﻿seed: 42
 
 preprocess:
   deskew_max_angle: 5.0
@@ -9,7 +9,7 @@ preprocess:
 
 ocr:
   engines: ["easyocr", "paddle", "tesseract"]
-  rotations: [0, 90, 270]
+  rotations: [0, 90]
   min_confidence: 0.50
   nms_iou_threshold: 0.45
   # Ordered priority for tag classification

@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import logging
 import math
@@ -8,23 +8,23 @@ import cv2
 import numpy as np
 from skimage.morphology import skeletonize
 
-from pid2graph.types import ArrowheadDetection, BBox, LinePolyline, Point2D, SymbolDetection, TextDetection
+from pid2graph.types import Arrowhead, BBox, LinePolyline, Point, SymbolDetection, TextDetection
 
 logger = logging.getLogger(__name__)
 
 
-def _point_to_segment_dist(px: float, py: float, a: Point2D, b: Point2D) -> float:
-    vx, vy = b.x - a.x, b.y - a.y
-    wx, wy = px - a.x, py - a.y
+def _point_to_segment_dist(px: float, py: float, a: Point, b: Point) -> float:
+    vx, vy = b[0] - a[0], b[1] - a[1]
+    wx, wy = px - a[0], py - a[1]
     c1 = vx * wx + vy * wy
     if c1 <= 0:
-        return math.hypot(px - a.x, py - a.y)
+        return math.hypot(px - a[0], py - a[1])
     c2 = vx * vx + vy * vy
     if c2 <= c1:
-        return math.hypot(px - b.x, py - b.y)
+        return math.hypot(px - b[0], py - b[1])
     t = c1 / c2
-    proj_x = a.x + t * vx
-    proj_y = a.y + t * vy
+    proj_x = a[0] + t * vx
+    proj_y = a[1] + t * vy
     return math.hypot(px - proj_x, py - proj_y)
 
 
@@ -38,16 +38,16 @@ def mask_detections(
     masked = binary_fg.copy()
     h, w = masked.shape[:2]
     for s in symbols:
-        x1 = max(0, int(s.bbox.x1) - pad_px)
-        y1 = max(0, int(s.bbox.y1) - pad_px)
-        x2 = min(w, int(s.bbox.x2) + pad_px)
-        y2 = min(h, int(s.bbox.y2) + pad_px)
+        x1 = max(0, int(s.bbox[0]) - pad_px)
+        y1 = max(0, int(s.bbox[1]) - pad_px)
+        x2 = min(w, int(s.bbox[2]) + pad_px)
+        y2 = min(h, int(s.bbox[3]) + pad_px)
         masked[y1:y2, x1:x2] = 0
     for t in text_boxes:
-        x1 = max(0, int(t.bbox.x1) - pad_px)
-        y1 = max(0, int(t.bbox.y1) - pad_px)
-        x2 = min(w, int(t.bbox.x2) + pad_px)
-        y2 = min(h, int(t.bbox.y2) + pad_px)
+        x1 = max(0, int(t.bbox[0]) - pad_px)
+        y1 = max(0, int(t.bbox[1]) - pad_px)
+        x2 = min(w, int(t.bbox[2]) + pad_px)
+        y2 = min(h, int(t.bbox[3]) + pad_px)
         masked[y1:y2, x1:x2] = 0
     return masked
 
@@ -72,7 +72,7 @@ def _stitch_collinear_polylines(
                     (p1[0], p2[-1], p2 + p1),
                 ]
                 for a, b, combined in pairs:
-                    dx, dy = abs(a.x - b.x), abs(a.y - b.y)
+                    dx, dy = abs(a[0] - b[0]), abs(a[1] - b[1])
                     horiz = dy <= axis_tol_px and dx <= gap_tol_px
                     vert = dx <= axis_tol_px and dy <= gap_tol_px
                     if horiz or vert:
@@ -92,7 +92,7 @@ def _stitch_collinear_polylines(
     return merged
 
 
-def _trace_skeleton_polylines(skel: np.ndarray, min_length_px: float = 12.0) -> tuple[list[LinePolyline], list[Point2D]]:
+def _trace_skeleton_polylines(skel: np.ndarray, min_length_px: float = 12.0) -> tuple[list[LinePolyline], list[Point]]:
     """Trace 8-connected skeleton pixels into simplified polylines and junction nodes."""
     h, w = skel.shape
     ys, xs = np.where(skel > 0)
@@ -144,25 +144,25 @@ def _trace_skeleton_polylines(skel: np.ndarray, min_length_px: float = 12.0) -> 
             if len(path) >= 2:
                 pts_arr = np.array(path, dtype=np.float32).reshape((-1, 1, 2))
                 approx = cv2.approxPolyDP(pts_arr, epsilon=2.0, closed=False).reshape(-1, 2)
-                pts = [Point2D(float(x), float(y)) for x, y in approx]
+                pts = [(float(x), float(y)) for x, y in approx]
                 length = sum(
-                    math.hypot(pts[k + 1].x - pts[k].x, pts[k + 1].y - pts[k].y)
+                    math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1])
                     for k in range(len(pts) - 1)
                 )
                 if length >= min_length_px:
                     polylines.append(LinePolyline(line_id=f"L_{line_idx:04d}", points=pts))
                     line_idx += 1
 
-    junction_pts = [Point2D(float(x), float(y)) for x, y in junctions]
+    junction_pts = [(float(x), float(y)) for x, y in junctions]
     return polylines, junction_pts
 
 
 def _detect_arrowheads(
     binary_fg: np.ndarray, polylines: list[LinePolyline], max_dist_px: float = 14.0
-) -> list[ArrowheadDetection]:
+) -> list[Arrowhead]:
     """Detect small triangular/compact contours near line endpoints as flow arrowheads."""
     contours, _ = cv2.findContours(binary_fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    arrows: list[ArrowheadDetection] = []
+    arrows: list[Arrowhead] = []
     for cnt in contours:
         area = cv2.contourArea(cnt)
         if not (15.0 <= area <= 450.0):
@@ -172,12 +172,12 @@ def _detect_arrowheads(
         for poly in polylines:
             if not poly.points:
                 continue
-            d_start = math.hypot(cx - poly.points[0].x, cy - poly.points[0].y)
-            d_end = math.hypot(cx - poly.points[-1].x, cy - poly.points[-1].y)
+            d_start = math.hypot(cx - poly.points[0][0], cy - poly.points[0][1])
+            d_end = math.hypot(cx - poly.points[-1][0], cy - poly.points[-1][1])
             if min(d_start, d_end) <= max_dist_px:
                 arrows.append(
-                    ArrowheadDetection(
-                        tip=Point2D(cx, cy),
+                    Arrowhead(
+                        tip=Point(cx, cy),
                         direction_vec=(1.0, 0.0) if d_end <= d_start else (-1.0, 0.0),
                         bbox=BBox(float(x), float(y), float(x + w), float(y + h)),
                     )
@@ -190,10 +190,10 @@ def extract_lines_and_arrows(
     binary_fg: np.ndarray,
     symbols: list[SymbolDetection],
     text_boxes: list[TextDetection],
-    cfg: dict[str, Any] | None = None,
-) -> tuple[list[LinePolyline], list[Point2D], list[ArrowheadDetection]]:
+    lines_cfg: dict[str, Any] | None = None,
+) -> tuple[list[LinePolyline], list[Point], list[Arrowhead]]:
     """Extract piping polylines, junctions, and flow arrowheads from binary foreground."""
-    line_cfg = (cfg or {}).get("lines", {})
+    line_cfg = (lines_cfg or {})
     pad_px = int(line_cfg.get("mask_pad_px", 3))
     min_len = float(line_cfg.get("min_segment_length_px", 12.0))
     gap_tol = float(line_cfg.get("stitch_gap_tol_px", 45.0))
@@ -211,3 +211,10 @@ def extract_lines_and_arrows(
         len(arrows),
     )
     return polylines, junctions, arrows
+
+
+
+
+
+
+
