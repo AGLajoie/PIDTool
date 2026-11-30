@@ -292,7 +292,6 @@ def _write_pydexpi_json(
             graphics.NodePosition(
                 id=f"NP_{eq['id']}",
                 position=graphics.Point(x=x, y=y),
-                shape=shape,
             )
         )
 
@@ -328,7 +327,6 @@ def _write_pydexpi_json(
             graphics.NodePosition(
                 id=f"NP_{inst['id']}",
                 position=graphics.Point(x=x, y=y),
-                shape=shape,
             )
         )
 
@@ -354,10 +352,6 @@ def _write_pydexpi_json(
                     graphics.PipingNodePosition(
                         id=f"PNP_{seg['id']}",
                         position=pts[0],
-                        connectorLine=graphics.ConnectorLine(id=f"CL_{seg['id']}", name=seg["id"], stroke=pipe_stroke,
-                            represents=seg_obj,
-                            primitives=[pl],
-                        ),
                     )
                 )
 
@@ -402,6 +396,33 @@ def _write_pydexpi_json(
 
     JsonSerializer().save(model, output_path.parent, output_path.name)
 
+    import json as _json
+    import re as _re
+
+    def _to_dexpi_2_0_uri(val: str) -> str:
+        if not isinstance(val, str) or "/schemas/pydexpi_2_0/" in val:
+            return val
+        m = _re.search(r"/schemas/pydexpi_[^/]+/(.+?)\.py$", val)
+        if not m:
+            return _re.sub(r"/schemas/pydexpi_[^/]+/", "/schemas/pydexpi_2_0/", val)
+        leaf = m.group(1).split("/")[-1]
+        cls_name = leaf[0].upper() + leaf[1:]
+        return f"https://pyDEXPI.org/schemas/pydexpi_2_0/{cls_name}"
+
+    def _rewrite_uris(obj: object) -> None:
+        if isinstance(obj, dict):
+            if "uri" in obj and isinstance(obj["uri"], str):
+                obj["uri"] = _to_dexpi_2_0_uri(obj["uri"])
+            for v in obj.values():
+                _rewrite_uris(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                _rewrite_uris(item)
+
+    _raw_json = _json.loads(output_path.read_text(encoding="utf-8"))
+    _rewrite_uris(_raw_json)
+    output_path.write_text(_json.dumps(_raw_json, indent=2), encoding="utf-8")
+
 
 def _add_generic_attrs(parent: ET.Element, set_name: str, attrs: dict[str, str]) -> None:
     valid = {k: v for k, v in attrs.items() if v}
@@ -426,6 +447,36 @@ def _append_extent(parent: ET.Element, min_pt: tuple[float, float], max_pt: tupl
     ET.SubElement(ext, "Max", {"X": str(round(max_pt[0], 2)), "Y": str(round(max_pt[1], 2))})
 
 
+def _append_presentation(
+    parent: "ET.Element",
+    color: str = "0",
+    line_type: str = "Solid",
+    line_weight: str = "0.5",
+) -> None:
+    """Attach a Proteus Presentation element for DEXPI Studio rendering."""
+    if parent.find("Presentation") is None:
+        ET.SubElement(
+            parent,
+            "Presentation",
+            {"Color": color, "LineType": line_type, "LineWeight": line_weight},
+        )
+
+
+def _add_xml_presentation(
+    parent: "ET.Element",
+    color: str = "0",
+    line_type: str = "Solid",
+    line_weight: str = "0.5",
+) -> None:
+    """Attach a Proteus Presentation tag to an XML element."""
+    if parent.find("Presentation") is None:
+        ET.SubElement(
+            parent,
+            "Presentation",
+            {"Color": color, "LineType": line_type, "LineWeight": line_weight},
+        )
+
+
 def _write_proteus_xml(
     output_path: Path,
     drawing_name: str,
@@ -434,9 +485,8 @@ def _write_proteus_xml(
     piping_components: list[dict[str, Any]],
     instruments: list[dict[str, Any]],
     piping_systems: list[dict[str, Any]],
-    junction_nodes: list[dict[str, Any]] | None = None,
-    dangling_nodes: list[dict[str, Any]] | None = None,
 ) -> None:
+    """Serialize to Proteus XML with Presentation, Extent, and Shape primitives."""
     now = datetime.now(timezone.utc)
     date_str = now.strftime("%Y-%m-%d")
     time_str = now.strftime("%H:%M:%S")
@@ -445,7 +495,7 @@ def _write_proteus_xml(
         "PlantModel",
         {
             "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
-            "SchemaVersion": "4.1",
+            "SchemaVersion": "4.0.1",
             "OriginatingSystem": "pid2graph",
             "Date": date_str,
             "Time": time_str,
@@ -456,9 +506,7 @@ def _write_proteus_xml(
         root,
         "PlantInformation",
         {
-            "SchemaVersion": "4.1",
-            "Application": "Dexpi",
-            "Discipline": "PID",
+            "SchemaVersion": "4.0.1",
             "OriginatingSystem": "pid2graph",
             "OriginatingSystemVersion": "0.1.0",
             "OriginatingSystemVendor": "PIDTool",
@@ -476,6 +524,7 @@ def _write_proteus_xml(
         {"ID": "DRW_1", "Name": drawing_name, "Title": drawing_name, "Type": "PID"},
     )
     _append_extent(drawing, (0.0, 0.0), (float(extent[0]), float(extent[1])))
+    _add_xml_presentation(drawing, color="255", line_type="Solid", line_weight="0.25")
 
     for eq in equipment:
         x, y = float(eq["position"]["x"]), float(eq["position"]["y"])
@@ -483,17 +532,47 @@ def _write_proteus_xml(
         eq_el = ET.SubElement(
             root,
             "Equipment",
-            {"ID": eq["id"], "ComponentClass": eq["type"], "TagName": eq["tagName"]},
+            {
+                "ID": eq["id"],
+                "ComponentClass": eq["type"],
+                "TagName": eq["tagName"],
+            },
         )
         _append_extent(eq_el, (x - r, y - r), (x + r, y + r))
+        _add_xml_presentation(eq_el, color="0", line_type="Solid", line_weight="0.7")
         pos_el = ET.SubElement(eq_el, "Position")
         ET.SubElement(pos_el, "Location", {"X": str(x), "Y": str(y)})
+
+        shp_el = ET.SubElement(eq_el, "Shape")
+        _add_xml_presentation(shp_el, color="0", line_type="Solid", line_weight="0.7")
+        circ_el = ET.SubElement(shp_el, "Circle", {"Radius": str(r)})
+        _add_xml_presentation(circ_el, color="0", line_type="Solid", line_weight="0.7")
+        cpos_el = ET.SubElement(circ_el, "Position")
+        ET.SubElement(cpos_el, "Location", {"X": str(x), "Y": str(y)})
+        txt_el = ET.SubElement(
+            shp_el,
+            "Text",
+            {
+                "String": eq["tagName"],
+                "Font": "Arial",
+                "Height": "10",
+                "Justification": "CenterCenter",
+            },
+        )
+        _add_xml_presentation(txt_el, color="0", line_type="Solid", line_weight="0.3")
+        tpos_el = ET.SubElement(txt_el, "Position")
+        ET.SubElement(tpos_el, "Location", {"X": str(x), "Y": str(y + r + 10.0)})
+
         for noz in eq.get("nozzles", []):
             nx_x, nx_y = float(noz["position"]["x"]), float(noz["position"]["y"])
             noz_el = ET.SubElement(
                 eq_el,
                 "Nozzle",
-                {"ID": noz["id"], "ComponentClass": "Nozzle", "TagName": noz["subTagName"]},
+                {
+                    "ID": noz["id"],
+                    "ComponentClass": "Nozzle",
+                    "TagName": noz["subTagName"],
+                },
             )
             npos = ET.SubElement(noz_el, "Position")
             ET.SubElement(npos, "Location", {"X": str(nx_x), "Y": str(nx_y)})
@@ -504,11 +583,22 @@ def _write_proteus_xml(
         comp_el = ET.SubElement(
             root,
             "PipingComponent",
-            {"ID": comp["id"], "ComponentClass": comp["type"], "TagName": comp["tagName"]},
+            {
+                "ID": comp["id"],
+                "ComponentClass": comp["type"],
+                "TagName": comp["tagName"],
+            },
         )
         _append_extent(comp_el, (x - r, y - r), (x + r, y + r))
+        _add_xml_presentation(comp_el, color="0", line_type="Solid", line_weight="0.5")
         pos_el = ET.SubElement(comp_el, "Position")
         ET.SubElement(pos_el, "Location", {"X": str(x), "Y": str(y)})
+
+        shp_el = ET.SubElement(comp_el, "Shape")
+        circ_el = ET.SubElement(shp_el, "Circle", {"Radius": str(r)})
+        _add_xml_presentation(circ_el, color="0", line_type="Solid", line_weight="0.5")
+        cpos_el = ET.SubElement(circ_el, "Position")
+        ET.SubElement(cpos_el, "Location", {"X": str(x), "Y": str(y)})
 
     for inst in instruments:
         x, y = float(inst["position"]["x"]), float(inst["position"]["y"])
@@ -516,9 +606,14 @@ def _write_proteus_xml(
         inst_el = ET.SubElement(
             root,
             "ProcessInstrumentationFunction",
-            {"ID": inst["id"], "ComponentClass": "ProcessInstrumentationFunction", "TagName": inst["tagName"]},
+            {
+                "ID": inst["id"],
+                "ComponentClass": "ProcessInstrumentationFunction",
+                "TagName": inst["tagName"],
+            },
         )
         _append_extent(inst_el, (x - r, y - r), (x + r, y + r))
+        _add_xml_presentation(inst_el, color="0", line_type="Solid", line_weight="0.5")
         _add_generic_attrs(
             inst_el,
             "DexpiAttributes",
@@ -531,18 +626,34 @@ def _write_proteus_xml(
         pos_el = ET.SubElement(inst_el, "Position")
         ET.SubElement(pos_el, "Location", {"X": str(x), "Y": str(y)})
 
-    for jn in (junction_nodes or []):
-        jn_el = ET.SubElement(root, "PipingComponent", {"ID": jn["id"], "ComponentClass": "PipeTee", "TagName": jn["id"]})
-        ET.SubElement(ET.SubElement(jn_el, "Position"), "Location", {"X": str(jn["x"]), "Y": str(jn["y"])})
-    for dn in (dangling_nodes or []):
-        dn_el = ET.SubElement(root, "ProcessConnection", {"ID": dn["id"], "ComponentClass": "DanglingEndpoint", "TagName": dn["id"]})
-        ET.SubElement(ET.SubElement(dn_el, "Position"), "Location", {"X": str(dn["x"]), "Y": str(dn["y"])})
+        shp_el = ET.SubElement(inst_el, "Shape")
+        circ_el = ET.SubElement(shp_el, "Circle", {"Radius": str(r)})
+        _add_xml_presentation(circ_el, color="0", line_type="Solid", line_weight="0.5")
+        cpos_el = ET.SubElement(circ_el, "Position")
+        ET.SubElement(cpos_el, "Location", {"X": str(x), "Y": str(y)})
+        txt_el = ET.SubElement(
+            shp_el,
+            "Text",
+            {
+                "String": inst["tagName"],
+                "Font": "Arial",
+                "Height": "8",
+                "Justification": "CenterCenter",
+            },
+        )
+        _add_xml_presentation(txt_el, color="0", line_type="Solid", line_weight="0.3")
+        tpos_el = ET.SubElement(txt_el, "Position")
+        ET.SubElement(tpos_el, "Location", {"X": str(x), "Y": str(y)})
 
     for pns in piping_systems:
         pns_el = ET.SubElement(
             root,
             "PipingNetworkSystem",
-            {"ID": pns["id"], "ComponentClass": "PipingNetworkSystem", "TagName": pns["tagName"]},
+            {
+                "ID": pns["id"],
+                "ComponentClass": "PipingNetworkSystem",
+                "TagName": pns["tagName"],
+            },
         )
         _add_generic_attrs(
             pns_el,
@@ -558,21 +669,29 @@ def _write_proteus_xml(
             seg_el = ET.SubElement(
                 pns_el,
                 "PipingNetworkSegment",
-                {"ID": seg["id"], "ComponentClass": "PipingNetworkSegment", "FromID": seg["fromId"], "ToID": seg["toId"]},
+                {
+                    "ID": seg["id"],
+                    "ComponentClass": "PipingNetworkSegment",
+                    "FromID": seg["fromId"],
+                    "ToID": seg["toId"],
+                },
             )
             pts = seg["centerLine"]
             if pts:
+                xs = [float(p["x"]) for p in pts]
+                ys = [float(p["y"]) for p in pts]
+                _append_extent(seg_el, (min(xs), min(ys)), (max(xs), max(ys)))
+                _add_xml_presentation(seg_el, color="0", line_type="Solid", line_weight="0.5")
+
+                shp_el = ET.SubElement(seg_el, "Shape")
+                pl_el = ET.SubElement(shp_el, "PolyLine")
+                _add_xml_presentation(pl_el, color="0", line_type="Solid", line_weight="0.5")
+                for pt in pts:
+                    ET.SubElement(pl_el, "Coordinate", {"X": str(pt["x"]), "Y": str(pt["y"])})
+
                 cl_el = ET.SubElement(seg_el, "CenterLine")
                 for pt in pts:
                     ET.SubElement(cl_el, "Coordinate", {"X": str(pt["x"]), "Y": str(pt["y"])})
 
     ET.indent(root, space="  ")
     ET.ElementTree(root).write(str(output_path), encoding="utf-8", xml_declaration=True)
-
-
-
-
-
-
-
-
