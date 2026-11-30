@@ -204,6 +204,22 @@ def extract_lines_and_arrows(
     polylines = _stitch_collinear_polylines(polylines, gap_tol_px=gap_tol)
     arrows = _detect_arrowheads(binary_fg, polylines)
 
+    img_h, img_w = binary_fg.shape[:2]
+    filtered_polys: list[LinePolyline] = []
+    for poly in polylines:
+        if not poly.points:
+            continue
+        xs = [p[0] for p in poly.points]
+        ys = [p[1] for p in poly.points]
+        span_x = max(xs) - min(xs)
+        span_y = max(ys) - min(ys)
+        is_full_border = (span_x > 0.90 * img_w) and (span_y > 0.90 * img_h)
+        is_bottom_table = (min(ys) > 0.78 * img_h) or (min(ys) > 930.0 and span_x > 0.25 * img_w)
+        if is_full_border or is_bottom_table:
+            continue
+        filtered_polys.append(poly)
+    polylines = filtered_polys
+
     logger.info(
         "Extracted %d polylines, %d junctions, %d arrowheads",
         len(polylines),

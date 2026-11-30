@@ -15,9 +15,9 @@ detection:
   workers: 2
 
 topology:
-  endpoint_snap_tol_px: 22.0
+  endpoint_snap_tol_px: 18.0
   junction_snap_tol_px: 12.0
-  tag_attach_max_dist_px: 65.0
+  tag_attach_max_dist_px: 45.0
   line_tag_max_dist_px: 45.0
   synthetic_tag_box_pad_px: 12.0
   symbol_dedup_radius_px: 60.0

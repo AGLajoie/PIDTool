@@ -87,10 +87,18 @@ def export_for_dexpi_studio(
     instruments: list[dict[str, Any]] = []
     piping_systems: list[dict[str, Any]] = []
 
+    junction_nodes: list[dict[str, Any]] = []
+    dangling_nodes: list[dict[str, Any]] = []
+
     for nid, data in graph.nodes(data=True):
         kind = str(data.get("kind", ""))
         if kind in {"junction", "dangling"}:
-            node_to_port[str(nid)] = str(nid)
+            nid_str = str(nid)
+            node_to_port[nid_str] = nid_str
+            px, py = float(data.get("x", 0.0)), float(data.get("y", 0.0))
+            cx_c, cy_c = _to_cad_coords(px, py, img_height)
+            entry = {"id": nid_str, "x": cx_c, "y": cy_c}
+            (junction_nodes if kind == "junction" else dangling_nodes).append(entry)
             continue
 
         nid_str = str(nid)
@@ -220,6 +228,8 @@ def export_for_dexpi_studio(
             piping_components=piping_components,
             instruments=instruments,
             piping_systems=piping_systems,
+            junction_nodes=junction_nodes,
+            dangling_nodes=dangling_nodes,
         )
 
 
@@ -424,6 +434,8 @@ def _write_proteus_xml(
     piping_components: list[dict[str, Any]],
     instruments: list[dict[str, Any]],
     piping_systems: list[dict[str, Any]],
+    junction_nodes: list[dict[str, Any]] | None = None,
+    dangling_nodes: list[dict[str, Any]] | None = None,
 ) -> None:
     now = datetime.now(timezone.utc)
     date_str = now.strftime("%Y-%m-%d")
@@ -476,7 +488,6 @@ def _write_proteus_xml(
         _append_extent(eq_el, (x - r, y - r), (x + r, y + r))
         pos_el = ET.SubElement(eq_el, "Position")
         ET.SubElement(pos_el, "Location", {"X": str(x), "Y": str(y)})
-
         for noz in eq.get("nozzles", []):
             nx_x, nx_y = float(noz["position"]["x"]), float(noz["position"]["y"])
             noz_el = ET.SubElement(
@@ -519,6 +530,13 @@ def _write_proteus_xml(
         )
         pos_el = ET.SubElement(inst_el, "Position")
         ET.SubElement(pos_el, "Location", {"X": str(x), "Y": str(y)})
+
+    for jn in (junction_nodes or []):
+        jn_el = ET.SubElement(root, "PipingComponent", {"ID": jn["id"], "ComponentClass": "PipeTee", "TagName": jn["id"]})
+        ET.SubElement(ET.SubElement(jn_el, "Position"), "Location", {"X": str(jn["x"]), "Y": str(jn["y"])})
+    for dn in (dangling_nodes or []):
+        dn_el = ET.SubElement(root, "ProcessConnection", {"ID": dn["id"], "ComponentClass": "DanglingEndpoint", "TagName": dn["id"]})
+        ET.SubElement(ET.SubElement(dn_el, "Position"), "Location", {"X": str(dn["x"]), "Y": str(dn["y"])})
 
     for pns in piping_systems:
         pns_el = ET.SubElement(
