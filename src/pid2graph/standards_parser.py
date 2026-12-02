@@ -1,14 +1,17 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
+# ISA-5.1 First-Letter Measured Variables (Table 1)
 ISA_MEASURED_VARS = set("ABCDEFGHJKLMNPQRSTUVWY")
 
+# Matches e.g. "PICSA 4712.02", "TICSA-4750.03", "PI 4712.01", "FV4712.02"
 _ISA_TAG_RE = re.compile(
     r"^(?P<func>[A-Z]{2,5})[\s\-_]?(?P<loop>\d{3,5}(?:[.\-]\d{1,3})?[A-Z]?)$"
 )
 
+# Matches DEXPI line labels e.g. "MNb 47121 75HB13 80", "MNc 47127 75HB13 50 Q 80", or "73KH12-50"
 _LINE_TAG_RE = re.compile(
     r"^(?:(?P<fluid>[A-Za-z]{2,4})\s+)?"
     r"(?:(?P<line>\d{3,6})\s+)?"
@@ -21,19 +24,19 @@ _LINE_TAG_RE = re.compile(
 @dataclass(slots=True)
 class ParsedInstrumentTag:
     full_tag: str
-    function_category: str
-    function_number: str
-    measured_variable: str
+    function_category: str       # e.g. "PICSA"
+    function_number: str         # e.g. "4712.02"
+    measured_variable: str       # e.g. "P" (ISA-5.1 first letter)
     is_valid_isa51: bool
 
 
 @dataclass(slots=True)
 class ParsedLineTag:
     full_tag: str
-    fluid_code: str
-    line_number: str
-    piping_class: str
-    nominal_diameter: str
+    fluid_code: str              # e.g. "MNb"
+    line_number: str             # e.g. "47121"
+    piping_class: str            # e.g. "75HB13"
+    nominal_diameter: str        # e.g. "80"
 
 
 def parse_isa51_tag(raw_text: str) -> ParsedInstrumentTag:
