@@ -1,0 +1,24 @@
+﻿seed: 42
+
+preprocess:
+  tile_size: 1024
+  tile_overlap: 0.20
+  deskew_max_angle: 5.0
+  adaptive_block_size: 35
+
+detection:
+  conf_threshold: 0.35
+  nms_iou_threshold: 0.45
+  imgsz: 1024
+  epochs: 80
+  batch: 8
+  workers: 2
+
+topology:
+  endpoint_snap_tol_px: 18.0
+  junction_snap_tol_px: 12.0
+  tag_attach_max_dist_px: 45.0
+  line_tag_max_dist_px: 45.0
+  synthetic_tag_box_pad_px: 12.0
+  symbol_dedup_radius_px: 60.0
+  symbol_cover_tol_px: 45.0
